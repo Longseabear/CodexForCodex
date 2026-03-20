@@ -1,0 +1,17 @@
+.cfc/
+.c2c/
+.codex/
+.vscode/
+node_modules/
+dist/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+cfc.egg-info/
+smoke_*/
+tmp_appserver_schema/
+tmp_appserver_ts/
+codex_sessions.json
+ss
