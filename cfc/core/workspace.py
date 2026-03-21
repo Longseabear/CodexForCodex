@@ -126,6 +126,13 @@ class WorkspaceService:
         return data
 
     def resolve_cached_thread_index(self, index: int) -> str:
+        entry = self.resolve_cached_thread_entry(index)
+        thread_id = entry.get("thread_id")
+        if isinstance(thread_id, str) and thread_id:
+            return thread_id
+        raise SystemExit(f"Thread cache index {index} was not found.")
+
+    def resolve_cached_thread_entry(self, index: int) -> dict[str, object]:
         data = self.load_thread_list_cache()
         threads = data.get("threads")
         if not isinstance(threads, list) or not threads:
@@ -137,7 +144,7 @@ class WorkspaceService:
             if item.get("index") == index:
                 thread_id = item.get("thread_id")
                 if isinstance(thread_id, str) and thread_id:
-                    return thread_id
+                    return item
         raise SystemExit(f"Thread cache index {index} was not found.")
 
     def get_workspace_hash(self, length: int = 6) -> str:

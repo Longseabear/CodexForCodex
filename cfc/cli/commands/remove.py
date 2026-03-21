@@ -38,7 +38,8 @@ def handle_remove(args: Namespace) -> int:
     if workspace.active_session_id == session.session_id:
         service.set_active_session_id(None)
 
-    print_success(f"Removed session {emphasize(args.session_name)}")
+    label = session.session_name or session.display_name or session.thread_id
+    print_success(f"Removed session {emphasize(label)}")
     print_status(f"Session id: {session.session_id}")
     if session.path:
         print_status(f"Deleted file: {session.path}")

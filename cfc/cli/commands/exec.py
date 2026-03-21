@@ -1,29 +1,27 @@
 from __future__ import annotations
 
 from argparse import Namespace
-
-from cfc.core.codex_adapter import CodexAdapter
-from cfc.core.codex_config import CodexConfigService
+from cfc.core.session_registry import GlobalSessionRegistry
 from cfc.core.workspace import WorkspaceService
-from cfc.utils.output import print_status
+from cfc.cli.commands.resume import handle_resume
 
 
 def handle_exec(args: Namespace) -> int:
     service = WorkspaceService.for_current_directory()
     service.require_initialized()
 
-    adapter = CodexAdapter()
-    config_service = CodexConfigService(service.root)
-    profile_info = config_service.read_profiles()
+    workspace = service.load_workspace_metadata()
+    if not workspace.active_session_id:
+        raise SystemExit("No active session is selected in this workspace. Run 'cfc checkout' first.")
 
-    if profile_info.effective_profile:
-        print_status(f"Using Codex profile: {profile_info.effective_profile}")
-    else:
-        print_status("Using Codex profile: -")
-
-    result = adapter.exec_prompt(
-        prompt=args.prompt,
-        cwd=service.root,
-        profile=profile_info.effective_profile,
+    registry = GlobalSessionRegistry()
+    session = registry.get_session_by_id(workspace.active_session_id)
+    if session is None:
+        raise SystemExit(f"Active session '{workspace.active_session_id}' was not found in the global registry.")
+    return handle_resume(
+        Namespace(
+            thread_id=session.thread_id,
+            prompt=args.prompt,
+            verbose=getattr(args, "verbose", False),
+        )
     )
-    return result.returncode

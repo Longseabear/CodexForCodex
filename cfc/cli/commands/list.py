@@ -2,10 +2,12 @@ from __future__ import annotations
 
 from argparse import Namespace
 from datetime import datetime
+from pathlib import Path
 
 from cfc.core.app_server import CodexAppServerClient, CodexThreadSummary
-from cfc.core.session import SessionRecord
+from cfc.core.rollouts import parse_rollout_file
 from cfc.core.session_registry import GlobalSessionRegistry
+from cfc.core.session_runtime import DEFAULT_PROFILE, SessionRuntimeService
 from cfc.core.workspace import WorkspaceService
 from cfc.utils.output import (
     accent,
@@ -30,10 +32,11 @@ def handle_list(args: Namespace) -> int:
 def _handle_session_list(*, show_all: bool, refresh: bool) -> int:
     service = WorkspaceService.for_current_directory()
     registry = GlobalSessionRegistry()
+    runtime_service = SessionRuntimeService()
     workspace = service.load_workspace_metadata()
     workspace_hash = service.get_workspace_hash()
 
-    all_sessions = registry.list_sessions()
+    all_sessions = [session for session in registry.list_sessions() if _is_named_session(session)]
     sessions = all_sessions if show_all else [
         session for session in all_sessions if session.workspace_hash == workspace_hash
     ]
@@ -53,73 +56,150 @@ def _handle_session_list(*, show_all: bool, refresh: bool) -> int:
 
     title = "CFC sessions (all workspaces)" if show_all else "CFC sessions"
     print_heading(title)
-    for session in sorted(sessions, key=lambda item: (item.workspace_hash, item.session_name)):
+    for session in sorted(
+        sessions,
+        key=lambda item: (
+            item.workspace_hash,
+            item.session_name or item.display_name or item.thread_id,
+        ),
+    ):
         is_active = session.session_id == workspace.active_session_id
         marker = emphasize("*") if is_active else " "
-        session_name = emphasize(session.session_name) if is_active else session.session_name
+        display_label = session.session_name or session.display_name or session.thread_id
+        session_name = emphasize(display_label) if is_active else display_label
         thread_id = session.thread_id if show_all else _short_id(session.thread_id)
         session_id = session.session_id if show_all else _short_id(session.session_id)
         thread = thread_by_id.get(session.thread_id)
         status_text = _colorize_thread_status(thread.status) if thread is not None else None
+        runtime, runtime_workspace = _load_runtime_metadata(runtime_service, session)
+        role_text = _session_role_text(session)
+        profile_text = runtime.profile if runtime is not None else DEFAULT_PROFILE
+        output_text = runtime.output_schema_path if runtime is not None and runtime.output_schema_path else "-"
+        options_text = (
+            " ".join(runtime.additional_options)
+            if runtime is not None and runtime.additional_options
+            else "-"
+        )
+        runtime_workspace_text = str(runtime_workspace) if runtime_workspace is not None else "-"
         if show_all:
             line = (
                 f"{marker} {session_name}  sid={accent(session_id)}  thread={thread_id}  "
                 f"workspace={accent(session.workspace_hash)}"
             )
+            if role_text:
+                line += f"  kind={role_text}"
+            if session.source:
+                line += f"  source={session.source}"
             if status_text is not None:
                 line += f"  status={status_text}"
             print_status(line)
-            print_status(f"  {info('>>')} cwd={session.cwd}")
+            print_status(f"  {info('>>')} workspace={session.cwd}")
+            print_status(dim(f"     profile={profile_text}  output={output_text}"))
+            print_status(dim(f"     options={options_text}"))
+            print_status(dim(f"     meta_workspace={runtime_workspace_text}"))
+            if session.preview:
+                print_status(dim(f"     preview={session.preview}"))
             if session.path:
                 print_status(dim(f"     path={session.path}"))
         else:
             line = f"{marker} {session_name}  sid={accent(session_id)}  thread={thread_id}"
+            if role_text:
+                line += f"  kind={role_text}"
+            if session.source:
+                line += f"  source={session.source}"
             if status_text is not None:
                 line += f"  status={status_text}"
             print_status(line)
+            print_status(dim(f"  profile={profile_text}  output={output_text}"))
+            print_status(dim(f"  options={options_text}"))
+            print_status(dim(f"  workspace={session.cwd}"))
+            print_status(dim(f"  meta_workspace={runtime_workspace_text}"))
     return 0
 
 
 def _handle_thread_list(*, show_all: bool) -> int:
     service = WorkspaceService.for_current_directory()
     registry = GlobalSessionRegistry()
-    threads = _load_workspace_threads(service)
-    tracked_thread_ids = {
-        session.thread_id
+    workspace = service.load_workspace_metadata()
+    sessions = [
+        session
         for session in registry.list_sessions_for_workspace(service.get_workspace_hash())
-    }
-    non_session_threads = [
-        thread
-        for thread in threads
-        if thread.thread_id not in tracked_thread_ids
+        if not _is_named_session(session)
     ]
 
-    print_heading(f"Codex app-server threads for this workspace: {len(non_session_threads)}")
-    service.save_thread_list_cache(non_session_threads)
+    print_heading(f"Indexed rollout threads for this workspace: {len(sessions)}")
+    service.save_thread_list_cache(
+        [
+            CodexThreadSummary(
+                thread_id=_resolved_rollout_thread_id(session),
+                name=session.display_name or session.session_name,
+                preview=session.preview or "",
+                created_at=0,
+                updated_at=_iso_to_unix(session.updated_at),
+                model_provider=session.model_provider or "",
+                status="indexed",
+                path=session.path,
+            )
+            for session in sessions
+        ]
+    )
 
-    for index, thread in enumerate(non_session_threads):
-        display_name = thread.name or "(untitled)"
-        updated_at = (
-            datetime.fromtimestamp(thread.updated_at).isoformat(sep=" ", timespec="seconds")
-            if thread.updated_at
-            else "-"
-        )
-        preview = thread.preview.replace("\n", " ").strip()
+    for index, session in enumerate(sorted(sessions, key=lambda item: item.updated_at or item.created_at or "")):
+        is_active = session.session_id == workspace.active_session_id
+        marker = emphasize("*") if is_active else " "
+        display_name = session.display_name or session.session_name or "(untitled)"
+        updated_at = session.updated_at or session.created_at or "-"
+        preview = (session.preview or "").replace("\n", " ").strip()
         if len(preview) > 60:
             preview = preview[:57] + "..."
-        thread_id = thread.thread_id if show_all else _short_id(thread.thread_id)
-        status_text = _colorize_thread_status(thread.status or "-")
-        title_text = emphasize(display_name)
+        resolved_thread_id = _resolved_rollout_thread_id(session)
+        thread_id = resolved_thread_id if show_all else _short_id(resolved_thread_id)
+        title_text = emphasize(display_name) if is_active else display_name
         print_status(
-            f"[{index}] {title_text}  id={thread_id}  provider={thread.model_provider}  "
-            f"status={status_text}  updated={updated_at}"
+            f"{marker} [{index}] {title_text}  id={thread_id}  provider={session.model_provider or '-'}  "
+            f"source={session.source or '-'}  updated={updated_at}"
         )
         if preview:
             print_status(f"  {info('>>')} {preview}")
-        if thread.path:
-            print_status(dim(f"     path={thread.path}"))
+        if session.path:
+            print_status(dim(f"     path={session.path}"))
 
     return 0
+
+
+def _is_named_session(session: object) -> bool:
+    session_name = getattr(session, "session_name", None)
+    return isinstance(session_name, str) and bool(session_name.strip())
+
+
+def _session_role_text(session: object) -> str | None:
+    session_kind = getattr(session, "session_kind", "normal")
+    if session_kind == "template":
+        return success("template")
+    if session_kind == "worker":
+        worker_state = getattr(session, "worker_state", None) or "-"
+        return info(f"worker:{worker_state}")
+    return None
+
+
+def _resolved_rollout_thread_id(session: object) -> str:
+    path = getattr(session, "path", None)
+    if isinstance(path, str) and path:
+        try:
+            rollout = parse_rollout_file(Path(path))
+        except Exception:
+            rollout = None
+        if rollout is not None and rollout.thread_id:
+            return rollout.thread_id
+    thread_id = getattr(session, "thread_id", None)
+    return str(thread_id or "")
+
+
+def _load_runtime_metadata(runtime_service: SessionRuntimeService, session: object):
+    try:
+        return runtime_service.load_session_runtime(session)  # type: ignore[arg-type]
+    except BaseException:
+        return None, None
 
 
 def _load_workspace_threads(service: WorkspaceService) -> list[CodexThreadSummary]:
@@ -154,3 +234,12 @@ def _colorize_thread_status(status: str) -> str:
     if normalized in {"error", "failed", "missing"}:
         return danger(status)
     return warning(status)
+
+
+def _iso_to_unix(value: str | None) -> int:
+    if not value:
+        return 0
+    try:
+        return int(datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp())
+    except ValueError:
+        return 0

@@ -260,6 +260,14 @@ class CodexAppServerClient:
             },
         )
 
+    def archive_thread(self, thread_id: str) -> None:
+        self.request(
+            "thread/archive",
+            {
+                "threadId": thread_id,
+            },
+        )
+
     def get_thread_by_id(
         self,
         workspace_path: Path,
