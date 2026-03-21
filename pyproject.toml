@@ -6,10 +6,33 @@ build-backend = "setuptools.build_meta"
 name = "cfc"
 version = "0.1.0"
 description = "Windows-first session management layer for Codex CLI."
+readme = "README.md"
 requires-python = ">=3.11"
+license = "MIT"
+authors = [
+  { name = "Longseabear" }
+]
+keywords = ["codex", "cli", "session-manager", "windows", "automation"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Operating System :: Microsoft :: Windows",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Software Development :: Build Tools",
+  "Topic :: Utilities",
+]
+dependencies = []
 
 [project.scripts]
 cfc = "cfc.cli.main:main"
+
+[project.urls]
+Homepage = "https://github.com/Longseabear/CodexForCodex"
+Repository = "https://github.com/Longseabear/CodexForCodex"
+Issues = "https://github.com/Longseabear/CodexForCodex/issues"
 
 [tool.setuptools]
 include-package-data = false

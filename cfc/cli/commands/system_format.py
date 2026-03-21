@@ -47,7 +47,12 @@ def handle_system_format(args: Namespace) -> int:
         source_path = Path(args.source_path).expanduser().resolve()
         return _handle_clone(format_path=format_path, source_path=source_path)
     if action == "apply":
-        return _handle_apply(runtime_service=runtime_service, session=session, format_path=format_path)
+        return _handle_apply(
+            runtime_service=runtime_service,
+            session=session,
+            format_path=format_path,
+            reset=getattr(args, "reset", False),
+        )
 
     raise SystemExit(
         "Use 'cfc system_format init', 'clear', 'clone <path>', 'apply', or '--mode {auto|manual}'."
@@ -104,6 +109,7 @@ def _handle_apply(
     runtime_service: SessionRuntimeService,
     session,
     format_path: Path,
+    reset: bool,
 ) -> int:
     if not format_path.exists():
         raise SystemExit(f"System format file was not found: {format_path}")
@@ -118,9 +124,11 @@ def _handle_apply(
         model_provider=session.model_provider,
         forked_from_id=session.source_thread_id,
         config=config,
+        keep_rest=not reset,
     )
     runtime_service.mark_system_format_applied(session, applied_at=applied_at)
     print_success(f"Applied {emphasize('system_format.toml')}")
     print_status(f"Path: {accent(str(format_path))}")
     print_status(f"Rollout: {accent(str(Path(session.path).resolve()))}")
+    print_status(f"Reset rollout: {emphasize('yes') if reset else '-'}")
     return 0

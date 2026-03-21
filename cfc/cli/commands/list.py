@@ -26,10 +26,65 @@ from cfc.utils.output import (
 def handle_list(args: Namespace) -> int:
     if args.threads:
         return _handle_thread_list(show_all=args.all)
-    return _handle_session_list(show_all=args.all, refresh=args.refresh)
+    if getattr(args, "detailed", False):
+        return _handle_session_list_detailed(show_all=args.all, refresh=args.refresh)
+    return _handle_session_list_compact(show_all=args.all, refresh=args.refresh)
 
 
-def _handle_session_list(*, show_all: bool, refresh: bool) -> int:
+def handle_status(args: Namespace) -> int:
+    if args.threads:
+        return _handle_thread_list(show_all=args.all)
+    return _handle_session_list_detailed(show_all=args.all, refresh=args.refresh)
+
+
+def _handle_session_list_compact(*, show_all: bool, refresh: bool) -> int:
+    service = WorkspaceService.for_current_directory()
+    registry = GlobalSessionRegistry()
+    workspace = service.load_workspace_metadata()
+    workspace_hash = service.get_workspace_hash()
+
+    all_sessions = [session for session in registry.list_sessions() if _is_named_session(session)]
+    sessions = all_sessions if show_all else [
+        session for session in all_sessions if session.workspace_hash == workspace_hash
+    ]
+
+    current_threads = _load_workspace_threads(service) if refresh else []
+    thread_by_id = {thread.thread_id: thread for thread in current_threads}
+
+    if not sessions:
+        print_status("No CFC sessions found.")
+        return 0
+
+    for session in sorted(
+        sessions,
+        key=lambda item: (
+            item.workspace_hash,
+            item.session_name or item.display_name or item.thread_id,
+        ),
+    ):
+        is_active = session.session_id == workspace.active_session_id
+        marker = emphasize("*") if is_active else " "
+        display_label = session.session_name or session.display_name or session.thread_id
+        session_name = emphasize(display_label) if is_active else display_label
+        thread_id = session.thread_id if show_all else _short_id(session.thread_id)
+        session_id = session.session_id if show_all else _short_id(session.session_id)
+        thread = thread_by_id.get(session.thread_id)
+        status_text = _colorize_thread_status(thread.status) if thread is not None else None
+        role_text = _session_role_text(session)
+        line = f"{marker} {session_name}  sid={accent(session_id)}  thread={thread_id}"
+        if role_text:
+            line += f"  kind={role_text}"
+        if session.source:
+            line += f"  source={session.source}"
+        if status_text is not None:
+            line += f"  status={status_text}"
+        if show_all:
+            line += f"  workspace={accent(session.workspace_hash)}"
+        print_status(line)
+    return 0
+
+
+def _handle_session_list_detailed(*, show_all: bool, refresh: bool) -> int:
     service = WorkspaceService.for_current_directory()
     registry = GlobalSessionRegistry()
     runtime_service = SessionRuntimeService()

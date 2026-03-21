@@ -4,12 +4,14 @@
 .vscode/
 node_modules/
 dist/
+build/
 __pycache__/
 *.pyc
 *.pyo
 *.pyd
 .pytest_cache/
 cfc.egg-info/
+*.egg-info/
 smoke_*/
 tmp_appserver_schema/
 tmp_appserver_ts/

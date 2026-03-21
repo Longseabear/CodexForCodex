@@ -12,7 +12,7 @@ from cfc.cli.commands.fork import handle_fork
 from cfc.cli.commands.gc import handle_gc
 from cfc.cli.commands.info import handle_info
 from cfc.cli.commands.init import handle_init
-from cfc.cli.commands.list import handle_list
+from cfc.cli.commands.list import handle_list, handle_status
 from cfc.cli.commands.profile import handle_profile_list
 from cfc.cli.commands.remove import handle_remove
 from cfc.cli.commands.resume import handle_resume
@@ -79,7 +79,35 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Refresh thread status from Codex app-server when listing sessions.",
     )
+    list_parser.add_argument(
+        "--detailed",
+        action="store_true",
+        help="Show the older multi-line detailed session list output.",
+    )
     list_parser.set_defaults(handler=handle_list)
+
+    status_parser = subparsers.add_parser(
+        "status",
+        help="Show the detailed multi-line session status view.",
+    )
+    status_parser.add_argument(
+        "-t",
+        "--threads",
+        action="store_true",
+        help="List indexed Codex rollout threads for this workspace.",
+    )
+    status_parser.add_argument(
+        "-a",
+        "--all",
+        action="store_true",
+        help="List CFC sessions across all workspaces from the global registry.",
+    )
+    status_parser.add_argument(
+        "--refresh",
+        action="store_true",
+        help="Refresh thread status from Codex app-server when listing sessions.",
+    )
+    status_parser.set_defaults(handler=handle_status)
 
     info_parser = subparsers.add_parser(
         "info",
@@ -250,6 +278,11 @@ def build_parser() -> argparse.ArgumentParser:
         "apply",
         help="Apply system_format.toml to the current session rollout.",
     )
+    system_format_apply_parser.add_argument(
+        "--reset",
+        action="store_true",
+        help="Keep only the regenerated first session_meta line and remove later rollout lines.",
+    )
     system_format_apply_parser.set_defaults(handler=handle_system_format)
 
     template_parser = subparsers.add_parser(
@@ -310,6 +343,13 @@ def build_parser() -> argparse.ArgumentParser:
     worker_exec_parser.add_argument("worker_subject", help="Worker session name or thread id.")
     worker_exec_parser.add_argument("prompt", help="Prompt or command to execute.")
     worker_exec_parser.set_defaults(handler=handle_worker)
+
+    worker_reset_parser = worker_subparsers.add_parser(
+        "reset",
+        help="Reset a worker rollout back to a single session_meta line and mark it idle.",
+    )
+    worker_reset_parser.add_argument("worker_subject", help="Worker session name or thread id.")
+    worker_reset_parser.set_defaults(handler=handle_worker)
 
     worker_cleanup_parser = worker_subparsers.add_parser(
         "cleanup",

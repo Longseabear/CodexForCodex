@@ -106,9 +106,12 @@ cfc gc
 cfc gc --apply
 cfc prune
 cfc list
+cfc list -t
 cfc list -a
 cfc list --refresh
-cfc list -t
+cfc status
+cfc status -a
+cfc status --refresh
 cfc info
 cfc info <session_name>
 cfc info <thread_id>
@@ -129,6 +132,7 @@ cfc template unmark <session_name_or_thread_id>
 cfc worker spawn <template_session> [--name <worker_name>]
 cfc worker list [--template <template_session>]
 cfc worker exec [-v|--verbose] <worker_session> "<prompt or command>"
+cfc worker reset <worker_session>
 cfc worker cleanup <worker_session>
 cfc system_prompt --mode sync
 cfc system_prompt --mode manual
@@ -139,6 +143,7 @@ cfc system_format init
 cfc system_format clear
 cfc system_format clone <path>
 cfc system_format apply
+cfc system_format apply --reset
 cfc system_format --mode auto
 cfc system_format --mode manual
 ```
@@ -216,6 +221,7 @@ List indexed sessions for the current workspace.
 
 Implementation rule:
 
+- print the compact one-line session summary by default
 - read indexed records from `%LOCALAPPDATA%\cfc\workspaces/<workspace_hash>`
 - compare with local `active_session_id`
 - do not query app-server by default
@@ -229,6 +235,16 @@ Implementation rule:
 - perform normal `cfc list` behavior
 - additionally query app-server for thread status
 - attach live status only when explicitly requested
+
+### `cfc status`
+
+Show the older detailed multi-line session view.
+
+Implementation rule:
+
+- preserve the expanded session layout with workspace header and runtime details
+- support `-a` and `--refresh`
+- keep `cfc list` as the compact default
 
 ### `cfc list -a`
 
@@ -458,6 +474,18 @@ Implementation rule:
 - record the apply time in session runtime metadata so auto mode can compare file update time against the last applied time
 - this command is the manual one-shot apply path
 
+### `cfc system_format apply --reset`
+
+Apply `system_format.toml` and truncate the rollout to only the regenerated first `session_meta` line.
+
+Implementation rule:
+
+- require an active session
+- load `system_format.toml`
+- rewrite the first JSONL line from live session values
+- remove all later rollout lines
+- record the apply time in session runtime metadata
+
 ### `cfc system_prompt --mode sync`
 
 Set the active session AGENTS handling mode to automatic sync.
@@ -583,6 +611,22 @@ Implementation rule:
 - remove the indexed worker record from the global registry
 - clear `active_session_id` only if the removed worker was active
 
+### `cfc worker reset <worker_session>`
+
+Reset a worker session back to an idle reusable state.
+
+Implementation rule:
+
+- require the target session to have `session_kind = worker`
+- resolve the source template through `template_session_id`
+- refresh the template's `AGENTS.md` from the thread workspace ancestry when the template is in `agents_mode = sync`
+- copy `AGENTS.md` from the template session workspace into the worker session workspace
+- copy `system_format.toml` from the template session workspace into the worker session workspace
+- copy runtime settings from the template session to the worker session
+- rewrite the worker rollout so only the first `session_meta` line remains
+- if `system_format.toml` exists, regenerate that first line from the template-backed system format
+- set `worker_state = idle`
+
 ---a
 
 ## Session identifiers
@@ -626,10 +670,11 @@ At minimum, changes should be validated against:
   - `%LOCALAPPDATA%\cfc\workspaces\<workspace_hash>\<thread_id>.json`
 - `cfc gc` reporting candidates without mutating state by default
 - `cfc gc --apply` removing orphan rollout files and stale indexed records
-- `cfc list` reading indexed records without app-server by default
+- `cfc list` reading indexed records without app-server by default in the compact one-line format
 - `cfc list --refresh` attaching live thread status only on demand
 - `cfc list -a` showing full ids
 - `cfc list -t` assigning 0-based indices and caching the ordered result
+- `cfc status` preserving the older detailed multi-line session view
 - `cfc info` resolving active session, named session, and thread id
 - `cfc profile --list` collecting profiles from global and workspace Codex configs
 - `cfc add` working for:
@@ -639,9 +684,10 @@ At minimum, changes should be validated against:
 - `cfc clone` forking the source thread and cloning session-local runtime workspace data
 - `cfc resume` resolving an indexed thread and running the session-aware resume flow
 - `cfc template mark/unmark` updating session role metadata without changing existing session behavior
-- `cfc worker spawn/list/exec/cleanup` supporting template-based worker sessions without breaking existing commands
+- `cfc worker spawn/list/exec/reset/cleanup` supporting template-based worker sessions without breaking existing commands
 - `cfc system_prompt --mode sync|manual` updating `agents_mode` without directly editing `AGENTS.md`
 - `cfc system_format init/clone/clear/apply` managing `system_format.toml` in the session workspace
+- `cfc system_format apply --reset` truncating the rollout back to a single regenerated `session_meta` line
 - `cfc system_format --mode auto|manual` updating session-local rollout overwrite policy
 - `cfc delete --idx <n>` removing the indexed record and rollout file for a cached thread
 - `cfc remove` removing the indexed record and local rollout file when present

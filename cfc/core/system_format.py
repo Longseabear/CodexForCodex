@@ -83,6 +83,7 @@ def apply_system_format_to_rollout(
     config: SystemFormatConfig,
     timestamp: str | None = None,
     cli_version: str = DEFAULT_CLI_VERSION,
+    keep_rest: bool = True,
 ) -> str:
     applied_at = timestamp or _utc_now_iso()
     session_meta_line = _build_session_meta_line(
@@ -96,10 +97,8 @@ def apply_system_format_to_rollout(
     )
 
     existing_lines: list[str] = []
-    if rollout_path.exists():
-        existing_lines = rollout_path.read_text(encoding="utf-8").splitlines()
-        if existing_lines:
-            existing_lines = existing_lines[1:]
+    if keep_rest and rollout_path.exists():
+        existing_lines = _load_non_session_meta_tail(rollout_path)
 
     rollout_path.parent.mkdir(parents=True, exist_ok=True)
     with rollout_path.open("w", encoding="utf-8") as handle:
@@ -172,3 +171,23 @@ def _read_nested_text(data: dict[str, object], key: str) -> str:
 
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _load_non_session_meta_tail(path: Path) -> list[str]:
+    lines = path.read_text(encoding="utf-8").splitlines()
+    if lines:
+        lines = lines[1:]
+    filtered: list[str] = []
+    for line in lines:
+        stripped = line.strip()
+        if not stripped:
+            continue
+        try:
+            item = json.loads(stripped)
+        except json.JSONDecodeError:
+            filtered.append(line)
+            continue
+        if isinstance(item, dict) and item.get("type") == "session_meta":
+            continue
+        filtered.append(line)
+    return filtered

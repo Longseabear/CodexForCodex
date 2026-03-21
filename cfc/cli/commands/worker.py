@@ -31,9 +31,11 @@ def handle_worker(args: Namespace) -> int:
         return _handle_list(args)
     if action == "exec":
         return _handle_exec(args)
+    if action == "reset":
+        return _handle_reset(args)
     if action == "cleanup":
         return _handle_cleanup(args)
-    raise SystemExit("Use 'cfc worker spawn', 'list', 'exec', or 'cleanup'.")
+    raise SystemExit("Use 'cfc worker spawn', 'list', 'exec', 'reset', or 'cleanup'.")
 
 
 def _handle_spawn(args: Namespace) -> int:
@@ -291,6 +293,84 @@ def _handle_cleanup(args: Namespace) -> int:
     return 0
 
 
+def _handle_reset(args: Namespace) -> int:
+    service = WorkspaceService.for_current_directory()
+    registry = GlobalSessionRegistry()
+    runtime_service = SessionRuntimeService()
+    service.require_initialized()
+
+    workspace_hash = service.get_workspace_hash()
+    worker = _resolve_subject(registry=registry, workspace_hash=workspace_hash, subject=args.worker_subject)
+    if worker is None:
+        raise SystemExit(f"Session or thread '{args.worker_subject}' was not found in this workspace.")
+    if worker.session_kind != "worker":
+        raise SystemExit(f"Session '{worker.session_name or worker.thread_id}' is not a worker.")
+    if not worker.path:
+        raise SystemExit(f"Worker '{worker.session_name or worker.thread_id}' has no rollout path.")
+    if not worker.template_session_id:
+        raise SystemExit(f"Worker '{worker.session_name or worker.thread_id}' is missing its template reference.")
+
+    template = registry.get_session_by_id(worker.template_session_id)
+    if template is None:
+        raise SystemExit(f"Template session '{worker.template_session_id}' was not found in the global registry.")
+
+    template_runtime = _load_or_create_runtime(runtime_service=runtime_service, session=template)
+    worker_runtime, worker_workspace = runtime_service.load_session_runtime(worker)
+    template_workspace = runtime_service.session_workspace_path(template)
+
+    if template_runtime.agents_mode == "sync":
+        runtime_service.sync_agents_from_thread_workspace(
+            session=template,
+            runtime=template_runtime,
+            session_workspace=template_workspace,
+        )
+    synced_agents = runtime_service.sync_agents_between_session_workspaces(
+        source_workspace=template_workspace,
+        target_workspace=worker_workspace,
+    )
+    copied_format = runtime_service.sync_system_format_between_session_workspaces(
+        source_workspace=template_workspace,
+        target_workspace=worker_workspace,
+    )
+
+    worker_runtime.profile = template_runtime.profile
+    worker_runtime.agents_mode = template_runtime.agents_mode
+    worker_runtime.system_format_mode = template_runtime.system_format_mode
+    worker_runtime.output_schema_path = template_runtime.output_schema_path
+    worker_runtime.additional_options = list(template_runtime.additional_options)
+    runtime_service.save_session_runtime(session=worker, metadata=worker_runtime)
+
+    if copied_format is not None:
+        config = load_system_format_config(copied_format)
+        applied_at = apply_system_format_to_rollout(
+            rollout_path=Path(worker.path).resolve(),
+            thread_id=worker.thread_id,
+            cwd=Path(worker.cwd),
+            model_provider=worker.model_provider,
+            forked_from_id=worker.source_thread_id,
+            config=config,
+            keep_rest=False,
+        )
+        worker_runtime, _ = runtime_service.mark_system_format_applied(worker, applied_at=applied_at)
+    else:
+        first_line = _load_rollout_first_line(Path(worker.path).resolve())
+        if first_line is None:
+            raise SystemExit(f"Worker rollout has no session_meta line to preserve: {worker.path}")
+        Path(worker.path).resolve().write_text(first_line + "\n", encoding="utf-8")
+
+    worker.worker_state = "idle"
+    worker.updated_at = datetime.now(timezone.utc).isoformat()
+    registry.save_session(worker)
+
+    print_success(f"Reset worker {emphasize(worker.session_name or worker.thread_id)}")
+    print_status(f"Template: {template.session_name or template.thread_id}")
+    print_status(f"Worker state: {worker.worker_state}")
+    print_status(f"Rollout: {accent(str(Path(worker.path).resolve()))}")
+    print_status(f"System format: {accent(str(copied_format.resolve())) if copied_format is not None else '-'}")
+    print_status(f"Synced AGENTS.md: {accent(str(synced_agents.resolve())) if synced_agents is not None else '-'}")
+    return 0
+
+
 def _resolve_subject(
     *,
     registry: GlobalSessionRegistry,
@@ -350,3 +430,14 @@ def _try_archive_thread(thread_id: str) -> bool:
         return False
     finally:
         client.close()
+
+
+def _load_rollout_first_line(path: Path) -> str | None:
+    if not path.exists():
+        return None
+    with path.open("r", encoding="utf-8") as handle:
+        for raw_line in handle:
+            line = raw_line.rstrip("\r\n")
+            if line.strip():
+                return line
+    return None
